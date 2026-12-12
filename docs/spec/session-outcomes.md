@@ -1,0 +1,273 @@
+# Session outcomes
+
+## Purpose
+
+Decides and executes what happens after the tool exits inside the plugin pane:
+exactly one of five outcomes, each with defined effects on session files,
+messages, the pane, and the exit code. It also owns the on-disk session summary
+files.
+
+## Global Constraints
+
+- Outcomes, in fixed precedence: Killed, Failed, NoChanges, Deliver, NoAgent.
+- An agent is present only when both `HERDR_GITUI_CALLER_PANE` and
+  `HERDR_GITUI_CALLER_AGENT` are non-blank.
+- Exit codes: `1` for Killed and Failed; `0` for NoChanges, NoAgent, and
+  Deliver.
+- Session files: `<state-dir>/sessions/<pid>-<unix millis>.txt`, where the state
+  directory is non-blank `HERDR_PLUGIN_STATE_DIR` or the system temporary
+  directory.
+- Kept session files are pruned once at least 7 days old (`SESSION_MAX_AGE`).
+- NoChanges message: `herdr-gitui: no repository changes detected`.
+
+## Requirements
+
+### Session completion restores the caller tab
+
+For tab sessions, the plugin SHALL best-effort focus a non-blank caller tab
+before teardown on `NoChanges` and `Deliver`, and after the hold on `NoAgent`,
+`Killed`, and `Failed`. Missing tab ids or focus failures SHALL not change the
+outcome. Popup sessions SHALL NOT focus tabs or call pane teardown; they close
+when the TUI exits.
+
+#### Clean completion returns focus before pane teardown
+
+- **WHEN** a tab-placement session ends with `NoChanges` or successfully
+  delivers its summary and `HERDR_GITUI_CALLER_TAB` is `T`
+- **THEN** `herdr tab focus T` is attempted before the session pane is closed
+
+#### Held session returns focus after Enter
+
+- **WHEN** a tab-placement session is held for an error or missing caller agent
+  and the user presses Enter
+- **THEN** `herdr tab focus T` is attempted before the process exits
+
+#### Missing caller tab or popup skips restoration
+
+- **WHEN** the caller tab id is absent or the session runs in a popup
+- **THEN** no caller-tab focus call is made and the session outcome is unchanged
+
+#### Selected TUI popup closes on exit
+
+- **WHEN** a TUI runs in the configured popup and exits
+- **THEN** its popup closes as the process exits without a pane-close callback
+
+### Outcome decision precedence
+
+The plugin SHALL decide the session outcome from the selected TUI's exit code,
+the summary text, and agent availability, in the existing fixed precedence:
+Killed first, then Failed, then NoChanges, then Deliver or NoAgent. Agent
+presence SHALL continue to require both `HERDR_GITUI_CALLER_PANE` and
+`HERDR_GITUI_CALLER_AGENT` to be non-blank.
+
+#### Missing exit code wins over everything else
+
+- **WHEN** either supported TUI terminates without an exit code, regardless of
+  summary content or caller environment variables
+- **THEN** the outcome is Killed
+
+#### Non-zero exit code beats summary and agent checks
+
+- **WHEN** either supported TUI exits with a non-zero code, even with a
+  non-empty summary and both caller variables set
+- **THEN** the outcome is Failed carrying that exit code
+
+#### Clean exit with empty summary is NoChanges
+
+- **WHEN** either supported TUI exits with code 0 and the summary is empty or
+  whitespace-only, even when both caller variables are set
+- **THEN** the outcome is NoChanges
+
+#### Clean exit with summary and caller decides Deliver vs NoAgent
+
+- **WHEN** either supported TUI exits with code 0 and the summary is non-empty
+- **THEN** the outcome is Deliver when both caller variables are non-blank, and
+  NoAgent when either is missing or blank
+
+### Error outcomes report, keep evidence, and hold the pane
+
+On the Killed and Failed outcomes the plugin SHALL report the corresponding
+fixed error message, hold the pane per the mode-dispatch hold contract, and exit
+with code 1. On Failed the plugin first preserves evidence: a non-blank summary
+SHALL be written to a session file before the error is returned, and that file
+is kept.
+
+#### Killed path
+
+- **WHEN** the outcome is Killed
+- **THEN** stderr shows
+  `herdr-gitui: gitui terminated without an exit code (killed?)`, no session
+  file is written by this path, the pane is held per the mode-dispatch contract,
+  and the process exits 1
+
+#### Failed path keeps a non-empty summary
+
+- **WHEN** the outcome is Failed(rc) and the summary is non-blank
+- **THEN** the summary is written to a session file, stderr shows
+  `herdr-gitui: gitui failed with exit code {rc}`, the pane is held, and the
+  process exits 1 with the file kept
+
+#### Failed with a blank summary writes no file
+
+- **WHEN** the outcome is Failed(rc) and the summary is empty or whitespace-only
+- **THEN** no session file is written by this path, and the same failure
+  message, hold, and exit 1 follow
+
+#### Failed write failure is silent
+
+- **WHEN** the outcome is Failed(rc) and writing the session file fails
+- **THEN** the write error is ignored and the same failure message, hold, and
+  exit 1 follow
+
+### NoChanges and NoAgent outcome effects
+
+On the NoChanges outcome the plugin SHALL print
+`herdr-gitui: no repository changes detected` to stderr, run best-effort pane
+teardown, write no session file, and exit with code 0. On the NoAgent outcome
+the plugin SHALL keep the summary in a session file — a failure to produce or
+write that file aborts the path as a hard error — print the kept-file message,
+hold the pane, and exit with code 0 on success.
+
+#### NoChanges closes quietly
+
+- **WHEN** the outcome is NoChanges
+- **THEN** stderr shows the no-changes message, the pane teardown is attempted,
+  no session file exists, and the process exits 0 without holding
+
+#### NoAgent keeps the summary for the user
+
+- **WHEN** the outcome is NoAgent and the session file write succeeds
+- **THEN** stderr shows
+  `herdr-gitui: no agent in focused pane; summary kept at {path}`, the pane is
+  held per the mode-dispatch contract, and the process exits 0 with the file
+  kept
+
+#### NoAgent write failure is fatal
+
+- **WHEN** the outcome is NoAgent and producing and writing the session file
+  fails — either the timestamp step (`system clock error: {e}`) or the write
+  step (`failed to write session file {path}: {e}`)
+- **THEN** the error is reported with the `herdr-gitui: ` prefix, the pane is
+  held per the mode-dispatch contract, and the process exits 1
+
+### Best-effort pane teardown
+
+For tab sessions, teardown SHALL try to close the pane by its pane id and fall
+back to closing its tab when the pane id is missing or the call fails. Failures
+SHALL be logged and never propagated. Popup sessions SHALL make no teardown
+callback because they close when their process exits. Delivery continues to
+target the caller pane, and hold behavior follows mode-dispatch.
+
+#### Pane close succeeds
+
+- **WHEN** a non-popup teardown runs with a non-blank `HERDR_PANE_ID` and the
+  close call succeeds
+- **THEN** no tab close is attempted and no message is logged
+
+#### Pane close falls back to tab close
+
+- **WHEN** a non-popup `HERDR_PANE_ID` is missing or the pane close fails
+- **THEN** `herdr tab close $HERDR_TAB_ID` is attempted when the tab id is
+  present, and any failure of either call is logged (e.g.
+  `herdr-gitui: failed to close pane {pane}: {e}`) without failing the session
+
+#### No ids at all is a silent no-op
+
+- **WHEN** teardown runs with both `HERDR_PANE_ID` and `HERDR_TAB_ID` missing or
+  blank
+- **THEN** no herdr call is attempted, nothing is logged, and the session
+  outcome is unchanged
+
+#### Close on process exit is herdr-side behavior
+
+- **WHEN** the plugin pane process exits, whether or not teardown ran
+- **THEN** this capability requires nothing further of the plugin: closing the
+  pane on process exit is herdr-side behavior, not a plugin call
+
+#### Popup session makes no close call
+
+- **WHEN** a session with `HERDR_GITUI_PLACEMENT=popup` ends with a summary that
+  is delivered to the caller agent
+- **THEN** delivery happens exactly as today (agent prompt to
+  `HERDR_GITUI_CALLER_PANE`, success message, session file removed) and the
+  plugin makes zero `herdr plugin pane close` and zero `herdr tab close` calls;
+  the popup closes on its own when the process exits
+
+### Session file location, naming, and content
+
+Session summaries SHALL be stored under `<state-dir>/sessions/`, where state-dir
+is non-blank `HERDR_PLUGIN_STATE_DIR` or the system temporary directory. Pane
+start SHALL create the directory recursively and fail if it cannot. Files SHALL
+use `<pid>-<unix millis>.txt`, begin with the selected tool label, and contain
+the summary from read-only snapshots. The plugin SHALL NOT read the files after
+writing them.
+
+#### File name carries pid and timestamp
+
+- **WHEN** a summary is written for a process with pid 4242 at unix milliseconds
+  1700000000000
+- **THEN** the file is named `4242-1700000000000.txt` in the sessions directory
+  and its content begins with the selected tool label followed by the summary
+
+#### State dir override and fallback
+
+- **WHEN** `HERDR_PLUGIN_STATE_DIR` is blank or unset
+- **THEN** the sessions directory is created under the system temp directory;
+  when it is set non-blank, the sessions directory is created under it
+
+#### Unusable state dir fails the session
+
+- **WHEN** creating `<state-dir>/sessions/` fails at pane start
+- **THEN** the session aborts with
+  `herdr-gitui: failed to create state dir {path}: {e}`
+
+#### Contents are never read back
+
+- **WHEN** the plugin works with session files after writing one
+- **THEN** the plugin never reads a session file's contents back — the file is a
+  backup copy; only the sessions directory is listed, and only for pruning
+
+#### gitui summary identifies its tool
+
+- **WHEN** gitui produces a non-empty session summary
+- **THEN** the stored and delivered summary begins with `gitui session summary:`
+
+#### lazygit summary identifies its tool
+
+- **WHEN** lazygit produces a non-empty session summary
+- **THEN** the stored and delivered summary begins with
+  `lazygit session summary:`
+
+### Pruning of kept session files
+
+At every pane start the plugin SHALL prune the sessions directory by deleting
+only `*.txt` entries whose modification time, relative to the current system
+time, is at least 7 days old (exactly 7 days counts as old). Pruning SHALL be
+best-effort and never fail the session.
+
+#### Old txt removed, everything else kept
+
+- **WHEN** the sessions directory contains a .txt file with mtime 8 days old, a
+  fresh .txt file, and a non-.txt file
+- **THEN** only the old .txt file is removed; a .txt file with mtime exactly at
+  the 7-day boundary is also removed
+
+#### Entries that must not be touched are skipped
+
+- **WHEN** a directory entry is not a `.txt` file, has unreadable metadata or
+  mtime, or has a future mtime
+- **THEN** pruning leaves it untouched and logs nothing
+
+#### Pruning never blocks the session
+
+- **WHEN** the sessions directory cannot be read, or a removal fails
+- **THEN** pruning returns without aborting the session; a read failure is
+  skipped silently and a failed removal only logs
+  `herdr-gitui: warning: cannot remove {path}: {e}`
+
+#### Pruning logs even a vanished file
+
+- **WHEN** an old `.txt` passes the age test but the removal fails because the
+  file is already gone
+- **THEN** the removal warning is logged anyway — pruning has no already-gone
+  exemption, unlike the deliver path — and the session continues
