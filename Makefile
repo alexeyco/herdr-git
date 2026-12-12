@@ -1,16 +1,12 @@
 .DEFAULT_GOAL := help
 
+# Requires the Rust toolchain from rust-toolchain.toml and the prettier CLI
+# (3.x) on PATH; printWidth and proseWrap come from .prettierrc.
+
 .PHONY: help
-help: ## Show this help message
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
-
-.PHONY: fmt
-fmt: ## Format Markdown with prettier
-	npx --yes prettier@3.9.6 --write "**/*.md"
-
-.PHONY: fmt-check
-fmt-check: ## Check Markdown formatting
-	npx --yes prettier@3.9.6 --check "**/*.md"
+help: ## Show available targets
+	@awk 'BEGIN { FS = "## " } /^[a-zA-Z0-9_-]+:.* ##/ \
+	{ sub(/:.*/, "", $$1); printf "  %-16s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: lint
 lint: ## Run cargo fmt and clippy
@@ -23,7 +19,7 @@ test: ## Run the test suite
 	cargo test --locked
 
 .PHONY: release-check
-release-check: ## Verify TAG matches Cargo.toml and herdr-plugin.toml before tagging
+release-check: ## Verify TAG matches Cargo.toml and herdr-plugin.toml
 	@test -n "$(TAG)" || { echo "usage: make release-check TAG=v<version>"; exit 2; }
 	sh scripts/check-release-version.sh "$(TAG)"
 
@@ -31,5 +27,19 @@ release-check: ## Verify TAG matches Cargo.toml and herdr-plugin.toml before tag
 build: ## Build the release binary
 	cargo build --release --locked
 
+.PHONY: format
+format: ## Rewrite every Markdown file with Prettier
+	prettier --write "**/*.md"
+
+.PHONY: format-check
+format-check: ## Verify Markdown formatting without changing files
+	prettier --check "**/*.md"
+
+# scripts/spec-check.mjs states every rule it enforces; it needs only Node
+# built-ins.
+.PHONY: spec-check
+spec-check: ## Verify the specification format
+	node scripts/spec-check.mjs
+
 .PHONY: check
-check: lint fmt-check test build ## Run all checks (lint, fmt-check, test, build)
+check: lint format-check spec-check test build ## Run every gate: lint, format-check, spec-check, test, build
