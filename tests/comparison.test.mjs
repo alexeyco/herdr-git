@@ -13,9 +13,9 @@
 // Fixture READMEs are tiny table-markup-free documents: presence checks
 // are substring searches, so the release-cell text appears WITHOUT an
 // http scheme and therefore never joins the liveness URL set — check
-// mode stays fully offline. Fixture workflow files carry a single
-// EXPECT_REPOS: line. Every case spawns the script as a child process
-// with --readme/--workflow/--report/--summary/--report-issue always
+// mode stays fully offline. Fix-mode fixtures use a plain expectations
+// file. Every case spawns the script as a child process
+// with --readme/--expectations/--report/--summary/--report-issue always
 // pointing into a temp dir; the repo-root files are never touched.
 //
 // Run: node --test tests/comparison.test.mjs
@@ -540,7 +540,10 @@ test("malformed and unset EXPECT_REPOS entries are loud, never skipped", async (
       ].join("\n"),
     );
     const cases = [
-      { value: "jhochenbaum/herdr-hunk-diff", entry: "jhochenbaum/herdr-hunk-diff" },
+      {
+        value: "jhochenbaum/herdr-hunk-diff",
+        entry: "jhochenbaum/herdr-hunk-diff",
+      },
       { value: "skellleks@v0.1.0", entry: "skellleks@v0.1.0" },
       { value: "quantk/herdr-review@", entry: "quantk/herdr-review@" },
       { value: "", entry: null },
@@ -599,9 +602,7 @@ test("an unreachable source exits two (closed-port seam)", async (t) => {
     assert.equal(out.status, 2);
     assert.ok(out.stdout.includes("✗"));
     assert.ok(
-      out.stdout.includes(
-        `${deadApi}/repos/alpha/one/releases/latest`,
-      ),
+      out.stdout.includes(`${deadApi}/repos/alpha/one/releases/latest`),
       "the ✗ line must name the unreachable source URL",
     );
   });
@@ -630,8 +631,7 @@ test("mixed drift and unavailable findings exit two with both printed", async (t
     );
     const report = join(ctx.tmp, "report.md");
     const out = await runScript(ctx, ["--readme", readme, "--report", report], {
-      EXPECT_REPOS:
-        "jhochenbaum/herdr-hunk-diff@v0.5.0,alpha/one@v1.0.0",
+      EXPECT_REPOS: "jhochenbaum/herdr-hunk-diff@v0.5.0,alpha/one@v1.0.0",
     });
     assert.equal(out.status, 2);
     assert.ok(out.stdout.includes("release-drift"));
@@ -698,16 +698,13 @@ test("GITHUB_TOKEN is sent as a Bearer header on the release GET", async (t) => 
       "/repos/alpha/one/releases/latest",
     );
     assert.equal(releaseGets.length, 1);
-    assert.equal(
-      releaseGets[0].authorization,
-      "Bearer fixture-bearer-token",
-    );
+    assert.equal(releaseGets[0].authorization, "Bearer fixture-bearer-token");
   });
 });
 
 // ── Fix mode ─────────────────────────────────────────────────────────────────
 
-test("fix updates the README cell and the env line together", async (t) => {
+test("fix updates the README cell and the expectations file together", async (t) => {
   await withFixture(t, async (ctx) => {
     route(ctx, "GET", "/repos/jhochenbaum/herdr-hunk-diff/releases/latest", {
       status: 200,
@@ -723,21 +720,14 @@ test("fix updates the README cell and the env line together", async (t) => {
         "",
       ].join("\n"),
     );
-    const workflow = fixture(
+    const expectations = fixture(
       ctx,
-      "workflow.yml",
-      [
-        "name: fixture",
-        "jobs:",
-        "  check:",
-        "    env:",
-        "      EXPECT_REPOS: jhochenbaum/herdr-hunk-diff@v0.5.0",
-        "",
-      ].join("\n"),
+      "expectations.txt",
+      "jhochenbaum/herdr-hunk-diff@v0.5.0\n",
     );
     const out = await runScript(
       ctx,
-      ["--fix", "--readme", readme, "--workflow", workflow],
+      ["--fix", "--readme", readme, "--expectations", expectations],
       { EXPECT_REPOS: "jhochenbaum/herdr-hunk-diff@v0.5.0" },
     );
     assert.equal(out.status, 0);
@@ -748,10 +738,10 @@ test("fix updates the README cell and the env line together", async (t) => {
       "the README cell carries the live tag in the anchored shape",
     );
     assert.ok(
-      readFileSync(workflow, "utf8").includes(
-        "EXPECT_REPOS: jhochenbaum/herdr-hunk-diff@v0.6.0",
+      readFileSync(expectations, "utf8").includes(
+        "jhochenbaum/herdr-hunk-diff@v0.6.0",
       ),
-      "the env line carries the live tag",
+      "the expectations file carries the live tag",
     );
   });
 });
@@ -785,18 +775,11 @@ test("fix never touches matrix cells or the checked-date line", async (t) => {
       "",
     ].join("\n");
     const readme = fixture(ctx, "README.md", original);
-    const workflowOriginal = [
-      "name: fixture",
-      "jobs:",
-      "  check:",
-      "    env:",
-      "      EXPECT_REPOS: jhochenbaum/herdr-hunk-diff@v0.5.0",
-      "",
-    ].join("\n");
-    const workflow = fixture(ctx, "workflow.yml", workflowOriginal);
+    const expectationsOriginal = "jhochenbaum/herdr-hunk-diff@v0.5.0\n";
+    const expectations = fixture(ctx, "expectations.txt", expectationsOriginal);
     const out = await runScript(
       ctx,
-      ["--fix", "--readme", readme, "--workflow", workflow],
+      ["--fix", "--readme", readme, "--expectations", expectations],
       { EXPECT_REPOS: "jhochenbaum/herdr-hunk-diff@v0.5.0" },
     );
     assert.equal(out.status, 0);
@@ -809,8 +792,8 @@ test("fix never touches matrix cells or the checked-date line", async (t) => {
     assert.ok(fixed.includes(dateLine));
     assert.ok(fixed.includes("⚠️"));
     assert.equal(
-      readFileSync(workflow, "utf8"),
-      workflowOriginal.replace(
+      readFileSync(expectations, "utf8"),
+      expectationsOriginal.replace(
         "jhochenbaum/herdr-hunk-diff@v0.5.0",
         "jhochenbaum/herdr-hunk-diff@v0.6.0",
       ),
@@ -836,18 +819,11 @@ test("fix skips a 404 entry and converges the others", async (t) => {
       "",
     ].join("\n");
     const readme = fixture(ctx, "README.md", original);
-    const workflowOriginal = [
-      "name: fixture",
-      "jobs:",
-      "  check:",
-      "    env:",
-      "      EXPECT_REPOS: alpha/one@v0.5.0,beta/two@v1.0.0",
-      "",
-    ].join("\n");
-    const workflow = fixture(ctx, "workflow.yml", workflowOriginal);
+    const expectationsOriginal = "alpha/one@v0.5.0,beta/two@v1.0.0\n";
+    const expectations = fixture(ctx, "expectations.txt", expectationsOriginal);
     const out = await runScript(
       ctx,
-      ["--fix", "--readme", readme, "--workflow", workflow],
+      ["--fix", "--readme", readme, "--expectations", expectations],
       { EXPECT_REPOS: "alpha/one@v0.5.0,beta/two@v1.0.0" },
     );
     assert.equal(out.status, 0);
@@ -859,8 +835,8 @@ test("fix skips a 404 entry and converges the others", async (t) => {
       "the 404 entry's cell stays untouched, the other converges",
     );
     assert.equal(
-      readFileSync(workflow, "utf8"),
-      workflowOriginal.replace(
+      readFileSync(expectations, "utf8"),
+      expectationsOriginal.replace(
         "alpha/one@v0.5.0,beta/two@v1.0.0",
         "alpha/one@v0.5.0,beta/two@v2.0.0",
       ),
@@ -887,18 +863,11 @@ test("fix skips an unmatchable cell and the run stays green", async (t) => {
       "",
     ].join("\n");
     const readme = fixture(ctx, "README.md", original);
-    const workflowOriginal = [
-      "name: fixture",
-      "jobs:",
-      "  check:",
-      "    env:",
-      "      EXPECT_REPOS: alpha/one@v1.0.0,beta/two@v1.0.0",
-      "",
-    ].join("\n");
-    const workflow = fixture(ctx, "workflow.yml", workflowOriginal);
+    const expectationsOriginal = "alpha/one@v1.0.0,beta/two@v1.0.0\n";
+    const expectations = fixture(ctx, "expectations.txt", expectationsOriginal);
     const out = await runScript(
       ctx,
-      ["--fix", "--readme", readme, "--workflow", workflow],
+      ["--fix", "--readme", readme, "--expectations", expectations],
       { EXPECT_REPOS: "alpha/one@v1.0.0,beta/two@v1.0.0" },
     );
     assert.equal(out.status, 0);
@@ -907,11 +876,14 @@ test("fix skips an unmatchable cell and the run stays green", async (t) => {
     assert.ok(out.stdout.includes("beta/two"));
     assert.equal(
       readFileSync(readme, "utf8"),
-      original.replace(cell("alpha/one", "v1.0.0"), cell("alpha/one", "v2.0.0")),
+      original.replace(
+        cell("alpha/one", "v1.0.0"),
+        cell("alpha/one", "v2.0.0"),
+      ),
     );
     assert.equal(
-      readFileSync(workflow, "utf8"),
-      workflowOriginal.replace(
+      readFileSync(expectations, "utf8"),
+      expectationsOriginal.replace(
         "alpha/one@v1.0.0,beta/two@v1.0.0",
         "alpha/one@v2.0.0,beta/two@v1.0.0",
       ),
@@ -941,30 +913,23 @@ test("fix is atomic when a live source is unreachable", async (t) => {
       "",
     ].join("\n");
     const readme = fixture(ctx, "README.md", original);
-    const workflowOriginal = [
-      "name: fixture",
-      "jobs:",
-      "  check:",
-      "    env:",
-      "      EXPECT_REPOS: alpha/one@v1.0.0,beta/two@v1.0.0",
-      "",
-    ].join("\n");
-    const workflow = fixture(ctx, "workflow.yml", workflowOriginal);
+    const expectationsOriginal = "alpha/one@v1.0.0,beta/two@v1.0.0\n";
+    const expectations = fixture(ctx, "expectations.txt", expectationsOriginal);
 
     const out = await runScript(
       ctx,
-      ["--fix", "--readme", readme, "--workflow", workflow],
+      ["--fix", "--readme", readme, "--expectations", expectations],
       { EXPECT_REPOS: "alpha/one@v1.0.0,beta/two@v1.0.0" },
     );
     assert.equal(out.status, 2);
     assert.equal(readFileSync(readme, "utf8"), original);
-    assert.equal(readFileSync(workflow, "utf8"), workflowOriginal);
+    assert.equal(readFileSync(expectations, "utf8"), expectationsOriginal);
 
     // The whole seam on a literal closed port: same atomic outcome.
     const deadApi = await closedPortApi();
     const deadOut = await runScript(
       ctx,
-      ["--fix", "--readme", readme, "--workflow", workflow],
+      ["--fix", "--readme", readme, "--expectations", expectations],
       {
         EXPECT_REPOS: "alpha/one@v1.0.0,beta/two@v1.0.0",
         COMPARISON_GITHUB_API: deadApi,
@@ -972,11 +937,11 @@ test("fix is atomic when a live source is unreachable", async (t) => {
     );
     assert.equal(deadOut.status, 2);
     assert.equal(readFileSync(readme, "utf8"), original);
-    assert.equal(readFileSync(workflow, "utf8"), workflowOriginal);
+    assert.equal(readFileSync(expectations, "utf8"), expectationsOriginal);
   });
 });
 
-test("a missing EXPECT_REPOS line (or workflow file) is loud", async (t) => {
+test("a missing expectations file is loud", async (t) => {
   await withFixture(t, async (ctx) => {
     route(ctx, "GET", "/repos/alpha/one/releases/latest", {
       status: 200,
@@ -989,39 +954,15 @@ test("a missing EXPECT_REPOS line (or workflow file) is loud", async (t) => {
       "",
     ].join("\n");
     const readme = fixture(ctx, "README.md", readmeOriginal);
-    const workflowOriginal = [
-      "name: fixture",
-      "jobs:",
-      "  check:",
-      "    env:",
-      "      OTHER: x",
-      "",
-    ].join("\n");
-    const workflow = fixture(ctx, "workflow.yml", workflowOriginal);
-
-    const out = await runScript(
-      ctx,
-      ["--fix", "--readme", readme, "--workflow", workflow],
-      { EXPECT_REPOS: "alpha/one@v1.0.0" },
-    );
-    assert.equal(out.status, 2);
-    assert.ok(out.stdout.includes("✗"));
-    assert.ok(
-      out.stdout.includes(workflow),
-      "the ✗ line must name the workflow file",
-    );
-    assert.equal(readFileSync(readme, "utf8"), readmeOriginal);
-    assert.equal(readFileSync(workflow, "utf8"), workflowOriginal);
-
-    const missingWorkflow = join(ctx.tmp, "no-such-workflow.yml");
+    const missingExpectations = join(ctx.tmp, "no-such-expectations.txt");
     const missingOut = await runScript(
       ctx,
-      ["--fix", "--readme", readme, "--workflow", missingWorkflow],
+      ["--fix", "--readme", readme, "--expectations", missingExpectations],
       { EXPECT_REPOS: "alpha/one@v1.0.0" },
     );
     assert.equal(missingOut.status, 2);
     assert.ok(missingOut.stdout.includes("✗"));
-    assert.ok(missingOut.stdout.includes(missingWorkflow));
+    assert.ok(missingOut.stdout.includes(missingExpectations));
     assert.equal(readFileSync(readme, "utf8"), readmeOriginal);
   });
 });
@@ -1039,23 +980,16 @@ test("converged input leaves both files unchanged and exits zero", async (t) => 
       "",
     ].join("\n");
     const readme = fixture(ctx, "README.md", original);
-    const workflowOriginal = [
-      "name: fixture",
-      "jobs:",
-      "  check:",
-      "    env:",
-      "      EXPECT_REPOS: alpha/one@v2.0.0",
-      "",
-    ].join("\n");
-    const workflow = fixture(ctx, "workflow.yml", workflowOriginal);
+    const expectationsOriginal = "alpha/one@v2.0.0\n";
+    const expectations = fixture(ctx, "expectations.txt", expectationsOriginal);
     const out = await runScript(
       ctx,
-      ["--fix", "--readme", readme, "--workflow", workflow],
+      ["--fix", "--readme", readme, "--expectations", expectations],
       { EXPECT_REPOS: "alpha/one@v2.0.0" },
     );
     assert.equal(out.status, 0);
     assert.equal(readFileSync(readme, "utf8"), original);
-    assert.equal(readFileSync(workflow, "utf8"), workflowOriginal);
+    assert.equal(readFileSync(expectations, "utf8"), expectationsOriginal);
   });
 });
 
@@ -1072,27 +1006,23 @@ test("fix heals a hand-broken README cell when env and live agree", async (t) =>
       "",
     ].join("\n");
     const readme = fixture(ctx, "README.md", original);
-    const workflowOriginal = [
-      "name: fixture",
-      "jobs:",
-      "  check:",
-      "    env:",
-      "      EXPECT_REPOS: alpha/one@v2.0.0",
-      "",
-    ].join("\n");
-    const workflow = fixture(ctx, "workflow.yml", workflowOriginal);
+    const expectationsOriginal = "alpha/one@v2.0.0\n";
+    const expectations = fixture(ctx, "expectations.txt", expectationsOriginal);
     const out = await runScript(
       ctx,
-      ["--fix", "--readme", readme, "--workflow", workflow],
+      ["--fix", "--readme", readme, "--expectations", expectations],
       { EXPECT_REPOS: "alpha/one@v2.0.0" },
     );
     assert.equal(out.status, 0);
     assert.equal(
       readFileSync(readme, "utf8"),
-      original.replace(cell("alpha/one", "v1.0.0"), cell("alpha/one", "v2.0.0")),
+      original.replace(
+        cell("alpha/one", "v1.0.0"),
+        cell("alpha/one", "v2.0.0"),
+      ),
       "idempotent-convergent: a 200 answer rewrites the cell even when the env pin already matches",
     );
-    assert.equal(readFileSync(workflow, "utf8"), workflowOriginal);
+    assert.equal(readFileSync(expectations, "utf8"), expectationsOriginal);
   });
 });
 
@@ -1102,7 +1032,8 @@ const ISSUE_ENV = {
   GITHUB_TOKEN: "fixture-issue-token",
   GITHUB_REPOSITORY: "acme/widget",
 };
-const ISSUES_SEARCH = "/repos/acme/widget/issues?labels=comparison-drift&state=open";
+const ISSUES_SEARCH =
+  "/repos/acme/widget/issues?labels=comparison-drift&state=open";
 
 test("repeat drift updates the same issue (PATCH, no POST)", async (t) => {
   await withFixture(t, async (ctx) => {
@@ -1183,9 +1114,7 @@ test("issue creation ensures the label first (201 created)", async (t) => {
     const issuePost = requests(ctx, "POST", "/repos/acme/widget/issues");
     assert.equal(labelPost.length, 1);
     assert.equal(issuePost.length, 1);
-    assert.ok(
-      ctx.log.indexOf(labelPost[0]) < ctx.log.indexOf(issuePost[0]),
-    );
+    assert.ok(ctx.log.indexOf(labelPost[0]) < ctx.log.indexOf(issuePost[0]));
     const payload = JSON.parse(issuePost[0].body);
     assert.equal(payload.title, "README comparison drift");
     assert.deepEqual(payload.labels, ["comparison-drift"]);
@@ -1280,9 +1209,13 @@ test("a clean run's summary lists every check with verdicts", async (t) => {
       ].join("\n"),
     );
     const summary = join(ctx.tmp, "summary.md");
-    const out = await runScript(ctx, ["--readme", readme, "--summary", summary], {
-      EXPECT_REPOS: "alpha/one@v1.0.0",
-    });
+    const out = await runScript(
+      ctx,
+      ["--readme", readme, "--summary", summary],
+      {
+        EXPECT_REPOS: "alpha/one@v1.0.0",
+      },
+    );
     assert.equal(out.status, 0);
     assert.equal(out.stdout.trimEnd(), `${PREFIX} ok`);
     const content = readFileSync(summary, "utf8");
@@ -1295,9 +1228,7 @@ test("a clean run's summary lists every check with verdicts", async (t) => {
     assert.ok(release.includes("alpha/one"));
     assert.ok(release.includes("v1.0.0"));
     const presence = summarySection(content, "## README presence");
-    assert.ok(
-      presence.includes("github.com/alpha/one/releases/tag/v1.0.0"),
-    );
+    assert.ok(presence.includes("github.com/alpha/one/releases/tag/v1.0.0"));
     assert.ok(presence.includes("yes"));
     const liveness = summarySection(content, "## Link liveness");
     assert.ok(liveness.includes(`${ctx.api}/docs`));
@@ -1324,10 +1255,14 @@ test("an unavailable run still writes its audit summary", async (t) => {
       ].join("\n"),
     );
     const summary = join(ctx.tmp, "summary.md");
-    const out = await runScript(ctx, ["--readme", readme, "--summary", summary], {
-      EXPECT_REPOS: "alpha/one@v1.0.0",
-      COMPARISON_GITHUB_API: deadApi,
-    });
+    const out = await runScript(
+      ctx,
+      ["--readme", readme, "--summary", summary],
+      {
+        EXPECT_REPOS: "alpha/one@v1.0.0",
+        COMPARISON_GITHUB_API: deadApi,
+      },
+    );
     assert.equal(out.status, 2);
     assert.ok(existsSync(summary), "the audit survives the red run");
     const content = readFileSync(summary, "utf8");
@@ -1357,11 +1292,15 @@ test("the summary never contains credentials", async (t) => {
       ].join("\n"),
     );
     const summary = join(ctx.tmp, "summary.md");
-    const out = await runScript(ctx, ["--readme", readme, "--summary", summary], {
-      EXPECT_REPOS: "alpha/one@v1.0.0",
-      GITHUB_TOKEN: "super-secret-fixture-token",
-      GITHUB_REPOSITORY: "secret-org/secret-repo",
-    });
+    const out = await runScript(
+      ctx,
+      ["--readme", readme, "--summary", summary],
+      {
+        EXPECT_REPOS: "alpha/one@v1.0.0",
+        GITHUB_TOKEN: "super-secret-fixture-token",
+        GITHUB_REPOSITORY: "secret-org/secret-repo",
+      },
+    );
     assert.equal(out.status, 0);
     const releaseGets = requests(
       ctx,

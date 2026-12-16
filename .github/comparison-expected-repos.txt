@@ -1,0 +1,1 @@
+Crokily/herdr-lazygit@v0.4.0,alexarthurs/herdr-sidebar@v0.16.0

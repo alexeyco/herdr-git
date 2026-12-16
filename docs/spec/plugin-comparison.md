@@ -105,7 +105,7 @@ distinguish drift from unavailable sources and preserve a report for every run.
 
 ### Release fixes preserve human-authored comparison content
 
-The fix mode SHALL update release tags in the README and the workflow's
+The fix mode SHALL update release tags in the README and the checker's
 expected-tag list together. It SHALL leave feature claims, status cells, source
 notes, and the human-review date unchanged.
 
@@ -124,8 +124,8 @@ notes, and the human-review date unchanged.
 
 #### Unavailable release source causes no partial update
 
-- **WHEN** any required release source is unavailable or the expected-tag
-  workflow entry is missing
+- **WHEN** any required release source is unavailable or the expected-tag entry
+  is missing
 - **THEN** fix mode exits 2 and leaves both files unchanged
 
 ### Monthly workflow routes drift without changing CI gates
