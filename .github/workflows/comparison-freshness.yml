@@ -24,12 +24,15 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Only peers with a published GitHub release are release-tag monitored.
       # The checker still verifies links to every peer README.
-      EXPECT_REPOS: Crokily/herdr-lazygit@v0.4.0,alexarthurs/herdr-sidebar@v0.16.0
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Load comparison expectations
+        run:
+          echo "EXPECT_REPOS=$(cat .github/comparison-expected-repos.txt)" >>
+          "$GITHUB_ENV"
       - name: Check README comparison
         id: check
         run: |
@@ -54,7 +57,7 @@ jobs:
           delete-branch: true
           add-paths: |
             README.md
-            .github/workflows/comparison-freshness.yml
+            .github/comparison-expected-repos.txt
           commit-message: "Comparison: update release tags"
           title: "Comparison: update release tags"
           body: |
